@@ -5,6 +5,7 @@ AutoGen agent that reads CSV metadata and generates Bronze + Silver DDL.
 """
 from __future__ import annotations
 from utils.llm import call_llm
+from utils.sql_utils import qualified_table, quote_ident
 import os, re, json, logging
 import pandas as pd
 from dotenv import load_dotenv
@@ -61,17 +62,11 @@ def generate_ddl(table_name: str, metadata: list[dict]) -> dict:
     not_null_cols = [m["column"] for m in metadata if not m["nullable"]]
     nullable_cols = [m["column"] for m in metadata if m["nullable"]]
     
-    not_null_str = ", ".join(f'"{col}"' if " " in col else col for col in not_null_cols) if not_null_cols else "(none)"
-    nullable_str = ", ".join(f'"{col}"' if " " in col else col for col in nullable_cols) if nullable_cols else "(none)"
-    
-    # Quote table name if it contains special characters
-    needs_quotes = any(c in table_name for c in '-./() \t')
-    
-    bronze_table_name = f'{table_name}_bronze'
-    silver_table_name = f'{table_name}_silver'
-    
-    bronze_table = f'{BRONZE_SCHEMA}."{bronze_table_name}"' if needs_quotes else f'{BRONZE_SCHEMA}.{bronze_table_name}'
-    silver_table = f'{SILVER_SCHEMA}."{silver_table_name}"' if needs_quotes else f'{SILVER_SCHEMA}.{silver_table_name}'
+    not_null_str = ", ".join(quote_ident(col) for col in not_null_cols) if not_null_cols else "(none)"
+    nullable_str = ", ".join(quote_ident(col) for col in nullable_cols) if nullable_cols else "(none)"
+
+    bronze_table = qualified_table(BRONZE_SCHEMA, table_name, "_bronze")
+    silver_table = qualified_table(SILVER_SCHEMA, table_name, "_silver")
 
     prompt = f"""You are a PostgreSQL DDL expert.
 
@@ -98,8 +93,8 @@ Generate exactly two CREATE TABLE IF NOT EXISTS statements:
 
 Rules:
 - Use {BRONZE_SCHEMA} and {SILVER_SCHEMA} schema prefixes exactly
-- Table names with special characters (hyphens, spaces, etc): wrap entire schema.table reference in double quotes, e.g. "{bronze_table}"
-- Column names with spaces: wrap in double quotes
+- Quote identifiers individually (never wrap schema.table in a single pair of double quotes), e.g. {bronze_table}
+- Column names with spaces, uppercase letters, hyphens, or reserved keywords: wrap in double quotes
 - Output ONLY valid SQL, no markdown, no explanations
 - Separate the two statements with: -- SILVER --
 - CRITICAL: Follow the nullable flags exactly. If nullable=true, the column MUST allow NULLs

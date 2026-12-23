@@ -7,6 +7,7 @@ that move data from Bronze → Silver, applying quality filters.
 from __future__ import annotations
 from utils.json_parser import extract_json_from_response
 from utils.llm import call_llm
+from utils.sql_utils import qualified_table, quote_ident
 import os, json, logging
 from dotenv import load_dotenv
 
@@ -27,21 +28,15 @@ def generate_sql_queries(table_name: str, rules: list[dict], metadata: list[dict
     rules_str    = json.dumps(rules, indent=2)
     metadata_str = json.dumps(metadata, indent=2)
     columns      = [m["column"] for m in metadata]
-    col_list     = ", ".join(f'"{c}"' if " " in c else c for c in columns)
-    
-    # Quote table name if it contains special characters
-    needs_quotes = any(c in table_name for c in '-./() \t')
-    
-    bronze_table_name = f'{table_name}_bronze'
-    silver_table_name = f'{table_name}_silver'
-    
-    bronze_table = f'{BRONZE_SCHEMA}."{bronze_table_name}"' if needs_quotes else f'{BRONZE_SCHEMA}.{bronze_table_name}'
-    silver_table = f'{SILVER_SCHEMA}."{silver_table_name}"' if needs_quotes else f'{SILVER_SCHEMA}.{silver_table_name}'
-    
+    col_list     = ", ".join(quote_ident(c) for c in columns)
+
+    bronze_table = qualified_table(BRONZE_SCHEMA, table_name, "_bronze")
+    silver_table = qualified_table(SILVER_SCHEMA, table_name, "_silver")
+
     # Build NOT NULL checks for non-nullable columns
     not_null_cols = [m["column"] for m in metadata if not m.get("nullable", True)]
     not_null_checks = " AND ".join(
-        f'"{c}" IS NOT NULL' if " " in c else f'{c} IS NOT NULL'
+        f"{quote_ident(c)} IS NOT NULL"
         for c in not_null_cols
     ) if not_null_cols else "1=1"
 
@@ -58,7 +53,7 @@ Data Quality rules to enforce:
 {rules_str}
 
 CRITICAL CONSTRAINT - These columns must NEVER be NULL in Silver:
-{', '.join(f'"{c}"' if ' ' in c else c for c in not_null_cols) if not_null_cols else '(none)'}
+{', '.join(quote_ident(c) for c in not_null_cols) if not_null_cols else '(none)'}
 
 Generate the following SQL statements:
 
