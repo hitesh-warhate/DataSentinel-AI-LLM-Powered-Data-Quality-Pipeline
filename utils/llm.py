@@ -5,7 +5,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
+PROVIDER = os.getenv("LLM_PROVIDER", "groq").strip().lower()
 MAX_RETRIES = 5
 RETRY_DELAY = 3  # seconds
 REQUEST_TIMEOUT = 60.0  # seconds - increased for complex prompts
@@ -27,10 +27,10 @@ def _retry_call(func, max_retries=MAX_RETRIES, delay=RETRY_DELAY):
     raise last_error
 
 def call_llm(prompt: str) -> str:
-    PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
+    provider = os.getenv("LLM_PROVIDER", "groq").strip().lower()
 
     # ── NVIDIA NIM ────────────────────────────────────────────────
-    if PROVIDER == "nim":
+    if provider == "nim":
         from openai import OpenAI
         
         def _nim_call():
@@ -54,14 +54,14 @@ def call_llm(prompt: str) -> str:
             raise
 
     # ── Gemini ────────────────────────────────────────────────────
-    elif PROVIDER == "gemini":
+    elif provider == "gemini":
         import google.generativeai as genai
         key = os.getenv("GEMINI_API_KEY", "")
-        print(f"DEBUG: Setting gemini API key (len={len(key)})")
+        logger.debug("Configuring Gemini API client (key configured: %s)", bool(key))
         genai.configure(api_key=key)
         
         def _gemini_call():
-            model = genai.GenerativeModel("gemini-2.0-flash")
+            model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-2.0-flash"))
             response = model.generate_content(prompt)
             return response.text
             
@@ -72,12 +72,12 @@ def call_llm(prompt: str) -> str:
             raise
 
     # ── OpenAI ────────────────────────────────────────────────────
-    elif PROVIDER == "openai":
+    elif provider == "openai":
         from openai import OpenAI
         
         def _openai_call():
             r = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=REQUEST_TIMEOUT).chat.completions.create(
-                model="gpt-4o-mini",
+                model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
             )
@@ -90,12 +90,12 @@ def call_llm(prompt: str) -> str:
             raise
 
     # ── Groq ──────────────────────────────────────────────────────
-    elif PROVIDER == "groq":
+    elif provider == "groq":
         from groq import Groq
         
         def _groq_call():
             r = Groq(api_key=os.getenv("GROQ_API_KEY"), timeout=REQUEST_TIMEOUT).chat.completions.create(
-                model="llama-3.3-70b-versatile",
+                model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
             )
@@ -108,7 +108,7 @@ def call_llm(prompt: str) -> str:
             raise
 
     # ── Anthropic Claude ──────────────────────────────────────────
-    elif PROVIDER == "claude":
+    elif provider == "claude":
         import anthropic
         
         def _claude_call():
@@ -116,7 +116,7 @@ def call_llm(prompt: str) -> str:
                 api_key=os.getenv("ANTHROPIC_API_KEY"),
                 timeout=REQUEST_TIMEOUT
             ).messages.create(
-                model="claude-3-5-sonnet-20241022", 
+                model=os.getenv("CLAUDE_MODEL", "claude-3-5-sonnet-20241022"), 
                 max_tokens=2048,
                 messages=[{"role": "user", "content": prompt}],
             )
@@ -129,12 +129,12 @@ def call_llm(prompt: str) -> str:
             raise
 
     # ── Mistral ───────────────────────────────────────────────────
-    elif PROVIDER == "mistral":
+    elif provider == "mistral":
         from mistralai import Mistral
         
         def _mistral_call():
             r = Mistral(api_key=os.getenv("MISTRAL_API_KEY")).chat.complete(
-                model="mistral-large-latest",
+                model=os.getenv("MISTRAL_MODEL", "mistral-large-latest"),
                 messages=[{"role": "user", "content": prompt}],
             )
             return r.choices[0].message.content
@@ -146,7 +146,7 @@ def call_llm(prompt: str) -> str:
             raise
 
     # ── Ollama (local) ────────────────────────────────────────────
-    elif PROVIDER == "ollama":
+    elif provider == "ollama":
         import ollama
         
         def _ollama_call():
@@ -161,4 +161,4 @@ def call_llm(prompt: str) -> str:
             logger.error(f"Ollama failed after retries: {e}")
             raise
 
-    raise ValueError(f"Unknown LLM provider: {PROVIDER}")
+    raise ValueError(f"Unknown LLM provider: {provider}")
