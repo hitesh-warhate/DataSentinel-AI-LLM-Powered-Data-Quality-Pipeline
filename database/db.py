@@ -59,8 +59,16 @@ def ensure_schemas() -> None:
     """Create bronze and silver schemas if they don't exist."""
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {BRONZE_SCHEMA};")
-            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {SILVER_SCHEMA};")
+            cur.execute(
+                sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(
+                    sql.Identifier(BRONZE_SCHEMA)
+                )
+            )
+            cur.execute(
+                sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(
+                    sql.Identifier(SILVER_SCHEMA)
+                )
+            )
     logger.info("Ensured schemas: %s, %s", BRONZE_SCHEMA, SILVER_SCHEMA)
 
 
@@ -86,12 +94,21 @@ def ingest_to_bronze(df: pd.DataFrame, table_name: str) -> dict:
     Bulk-insert the raw DataFrame into the Bronze table.
     Returns {"success": bool, "rows_inserted": int, "message": str}
     """
+    engine = None
     try:
         from sqlalchemy import create_engine
+        from sqlalchemy.engine import URL
+
         p = _conn_params()
-        engine = create_engine(
-            f"postgresql+psycopg2://{p['user']}:{p['password']}@{p['host']}:{p['port']}/{p['dbname']}"
+        db_url = URL.create(
+            drivername="postgresql+psycopg2",
+            username=p["user"],
+            password=p["password"],
+            host=p["host"],
+            port=p["port"],
+            database=p["dbname"],
         )
+        engine = create_engine(db_url)
         rows = len(df)
         df.to_sql(
             f"{table_name}_bronze",
@@ -107,6 +124,9 @@ def ingest_to_bronze(df: pd.DataFrame, table_name: str) -> dict:
     except Exception as exc:
         logger.error("Bronze ingest failed: %s", exc)
         return {"success": False, "rows_inserted": 0, "message": str(exc)}
+    finally:
+        if engine is not None:
+            engine.dispose()
 
 
 def promote_to_silver(bronze_to_silver_sql: str) -> dict:
@@ -138,11 +158,13 @@ def get_layer_stats(stats_sql: str) -> dict | None:
 
 
 def run_custom_sql(query: str) -> tuple[list[dict] | None, str]:
-    """Execute an arbitrary SELECT and return rows as list of dicts."""
+    """Execute an arbitrary SQL query and return rows as list of dicts."""
     try:
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(query)
+                if cur.description is None:
+                    return [], ""
                 cols = [d[0] for d in cur.description]
                 rows = [dict(zip(cols, r)) for r in cur.fetchall()]
         return rows, ""
