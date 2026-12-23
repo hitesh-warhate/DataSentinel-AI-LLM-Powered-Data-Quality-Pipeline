@@ -5,15 +5,13 @@ AutoGen-style agent that converts DQ rules into SQL INSERT statements
 that move data from Bronze → Silver, applying quality filters.
 """
 from __future__ import annotations
+from utils.json_parser import extract_json_from_response
 from utils.llm import call_llm
 import os, json, logging
-import google.generativeai as genai
 from dotenv import load_dotenv
 
 load_dotenv()
 logger = logging.getLogger(__name__)
-genai.configure(api_key=os.getenv("GEMINI_API_KEY", ""))
-_model = genai.GenerativeModel("gemini-2.0-flash")
 
 BRONZE_SCHEMA = os.getenv("BRONZE_SCHEMA", "bronze")
 SILVER_SCHEMA  = os.getenv("SILVER_SCHEMA",  "silver")
@@ -90,12 +88,16 @@ Output ONLY the JSON. No markdown, no explanation."""
 
     raw = call_llm(prompt).strip()
 
-    try:
-        parsed = json.loads(raw)
-    except Exception:
-        import re
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        parsed = json.loads(match.group()) if match else {}
+    parsed = extract_json_from_response(raw)
+    if parsed is None:
+        logger.warning(
+            "Could not parse JSON from LLM response for SQL agent (table: '%s'). "
+            "Response was %d chars. First 300 chars: %s",
+            table_name,
+            len(raw),
+            raw[:300],
+        )
+        parsed = {}
 
     logger.info("SQL agent generated queries for '%s'", table_name)
     logger.debug("NOT NULL columns enforced: %s", not_null_cols)
