@@ -5,8 +5,9 @@ AutoGen-style agent that analyses a DataFrame and generates
 Pydantic-based Data Quality rules for every column.
 """
 from __future__ import annotations
+from utils.json_parser import extract_json_from_response
 from utils.llm import call_llm
-import os, json, logging
+import json, logging
 import pandas as pd
 from dotenv import load_dotenv
 
@@ -85,34 +86,16 @@ values from the profiles. Output ONLY valid JSON, no markdown, no explanation.""
 
     raw = call_llm(prompt).strip()
 
-    parsed = None
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as e:
-        # Try to fix common JSON issues
-        import re
-        logger.warning("Initial JSON parse failed for '%s': %s", table_name, str(e))
-        
-        # Try extracting just the JSON block if markdown is present
-        match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
-        if match:
-            try:
-                parsed = json.loads(match.group(1))
-            except json.JSONDecodeError:
-                pass
-        
-        # If still no luck, try raw extraction of braces
-        if not parsed:
-            match = re.search(r"(\{.*\})", raw, re.DOTALL)
-            if match:
-                try:
-                    parsed = json.loads(match.group(1))
-                except json.JSONDecodeError as inner_e:
-                    logger.error("Could not parse JSON from LLM response. Error: %s", str(inner_e))
-                    logger.debug("Raw LLM response: %s", raw[:500])
-        
-        if not parsed:
-            parsed = {"rules": [], "pydantic_code": ""}
+    parsed = extract_json_from_response(raw)
+    if parsed is None:
+        logger.warning(
+            "Could not parse JSON from LLM response for '%s'. "
+            "Response was %d chars. First 300 chars: %s",
+            table_name,
+            len(raw),
+            raw[:300],
+        )
+        parsed = {"rules": [], "pydantic_code": ""}
 
     logger.info("DQ agent generated %d rules for '%s'", len(parsed.get("rules", [])), table_name)
     return {
