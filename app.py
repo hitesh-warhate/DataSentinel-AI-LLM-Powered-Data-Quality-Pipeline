@@ -4,7 +4,7 @@ A professional dark-themed Streamlit app with a 3-panel layout:
   Left sidebar  | Main workspace  | Right info panel
 """
 
-import os, sys, json, time, traceback
+import html, os, sys, json, time, traceback
 ROOT = os.path.dirname(os.path.abspath(__file__))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
@@ -14,6 +14,7 @@ load_dotenv(os.path.join(ROOT, ".env"))
 
 import pandas as pd
 import streamlit as st
+from utils.sql_utils import qualified_table, sanitize_table_name
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PAGE CONFIG  (must be first Streamlit call)
@@ -318,7 +319,7 @@ defaults = {
     "dq_result": None, "sql_result": None,
     "db_created": False, "bronze_loaded": False,
     "silver_promoted": False, "active_page": "pipeline",
-    "pipeline_log": [],
+    "pipeline_log": [], "dataset_fingerprint": None,
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -358,8 +359,8 @@ with st.sidebar:
         ("logs",      "≡", "Activity Log"),
     ]
     for page_id, icon, label in pages:
-        active = "active" if st.session_state.active_page == page_id else ""
-        if st.button(f"{icon}  {label}", key=f"nav_{page_id}", use_container_width=True):
+        btn_type = "primary" if st.session_state.active_page == page_id else "secondary"
+        if st.button(f"{icon}  {label}", key=f"nav_{page_id}", type=btn_type, use_container_width=True):
             st.session_state.active_page = page_id
             st.rerun()
 
@@ -464,10 +465,20 @@ def page_pipeline():
 
     if uploaded:
         df = pd.read_csv(uploaded)
-        tname = table_input.strip() or uploaded.name.replace(".csv","").replace(" ","_").lower()
+        tname = sanitize_table_name(table_input.strip() or uploaded.name)
+        fingerprint = f"{uploaded.name}:{uploaded.size}:{tname}"
+        if st.session_state.dataset_fingerprint != fingerprint:
+            st.session_state.dataset_fingerprint = fingerprint
+            st.session_state.ddl_result = None
+            st.session_state.dq_result = None
+            st.session_state.sql_result = None
+            st.session_state.db_created = False
+            st.session_state.bronze_loaded = False
+            st.session_state.silver_promoted = False
         st.session_state.df = df
         st.session_state.table_name = tname
 
+        safe_tname = html.escape(tname)
         st.markdown(f"""
         <div class="dq-card" style="margin-bottom:1rem;">
           <div class="dq-card-header">Dataset Preview</div>
@@ -476,7 +487,7 @@ def page_pipeline():
                  <span style="font-size:0.75rem;color:#6b7290;margin-left:4px;">rows</span></div>
             <div><span style="font-size:1.1rem;font-weight:700;color:#e2e4ea;">{len(df.columns)}</span>
                  <span style="font-size:0.75rem;color:#6b7290;margin-left:4px;">columns</span></div>
-            <div><span style="font-size:1.1rem;font-weight:700;color:#7b9fff;">{tname}</span>
+            <div><span style="font-size:1.1rem;font-weight:700;color:#7b9fff;">{safe_tname}</span>
                  <span style="font-size:0.75rem;color:#6b7290;margin-left:4px;">table</span></div>
           </div>
         </div>
@@ -593,12 +604,16 @@ def _show_pipeline_results():
             for rule in rules:
                 sev   = str(rule.get("severity","warning")).lower()
                 scls  = "rule-sev-crit" if sev == "critical" else "rule-sev-warn"
+                r_col  = html.escape(str(rule.get("column", "")))
+                r_type = html.escape(str(rule.get("rule_type", "")))
+                r_desc = html.escape(str(rule.get("description", "")))
+                r_sev  = html.escape(sev)
                 st.markdown(f"""
                 <div class="rule-row">
-                  <div class="rule-col">{rule.get('column','')}</div>
-                  <div class="rule-type">{rule.get('rule_type','')}</div>
-                  <div class="rule-desc">{rule.get('description','')}</div>
-                  <div class="{scls}">{sev}</div>
+                  <div class="rule-col">{r_col}</div>
+                  <div class="rule-type">{r_type}</div>
+                  <div class="rule-desc">{r_desc}</div>
+                  <div class="{scls}">{r_sev}</div>
                 </div>
                 """, unsafe_allow_html=True)
             st.markdown("</div>", unsafe_allow_html=True)
@@ -650,16 +665,20 @@ def page_rules():
             for r in col_rules:
                 sev = str(r.get("severity","warning")).lower()
                 pill = '<span class="pill pill-red">critical</span>' if sev=="critical" else '<span class="pill pill-amber">warning</span>'
+                r_name = html.escape(str(r.get("rule_name", "")))
+                r_desc = html.escape(str(r.get("description", "")))
+                r_type = html.escape(str(r.get("rule_type", "")))
+                r_thr  = html.escape(str(r.get("threshold", "—")))
                 st.markdown(f"""
                 <div class="dq-card" style="margin-bottom:6px;">
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                    <span style="font-size:0.85rem;font-weight:600;color:#c5ccf0;">{r.get('rule_name','')}</span>
+                    <span style="font-size:0.85rem;font-weight:600;color:#c5ccf0;">{r_name}</span>
                     {pill}
                   </div>
-                  <div style="font-size:0.8rem;color:#8891b0;">{r.get('description','')}</div>
+                  <div style="font-size:0.8rem;color:#8891b0;">{r_desc}</div>
                   <div style="font-size:0.75rem;color:#4a5070;margin-top:6px;">
-                    Type: <span style="color:#7b9fff">{r.get('rule_type','')}</span> &nbsp;|&nbsp;
-                    Threshold: <span style="color:#a8d5a2">{r.get('threshold','—')}</span>
+                    Type: <span style="color:#7b9fff">{r_type}</span> &nbsp;|&nbsp;
+                    Threshold: <span style="color:#a8d5a2">{r_thr}</span>
                   </div>
                 </div>
                 """, unsafe_allow_html=True)
@@ -754,10 +773,11 @@ def page_database():
     """, unsafe_allow_html=True)
 
     ok, msg = test_connection()
+    safe_msg = html.escape(str(msg))
     if ok:
-        st.markdown(f'<span class="pill pill-green">✓ Connected</span> <span style="font-size:0.78rem;color:#4a5070;margin-left:6px;">{msg[:80]}</span>', unsafe_allow_html=True)
+        st.markdown(f'<span class="pill pill-green">✓ Connected</span> <span style="font-size:0.78rem;color:#4a5070;margin-left:6px;">{safe_msg[:80]}</span>', unsafe_allow_html=True)
     else:
-        st.markdown(f'<span class="pill pill-red">✗ Offline</span> <span style="font-size:0.78rem;color:#f87171;margin-left:6px;">{msg}</span>', unsafe_allow_html=True)
+        st.markdown(f'<span class="pill pill-red">✗ Offline</span> <span style="font-size:0.78rem;color:#f87171;margin-left:6px;">{safe_msg}</span>', unsafe_allow_html=True)
 
     st.markdown('<div class="section-label">Actions</div>', unsafe_allow_html=True)
 
@@ -824,6 +844,7 @@ def page_database():
     # Architecture diagram
     st.markdown('<div class="section-label">Layer Architecture</div>', unsafe_allow_html=True)
     tname = st.session_state.table_name or "your_table"
+    safe_tname = html.escape(tname)
     b_color = "#0f2a1a" if st.session_state.bronze_loaded  else "#1a1d27"
     s_color = "#0f1f3a" if st.session_state.silver_promoted else "#1a1d27"
     b_border= "#1a4a2a" if st.session_state.bronze_loaded  else "#2a2f3e"
@@ -844,7 +865,7 @@ def page_database():
                   padding:1rem 1.4rem;text-align:center;min-width:160px;">
         <div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;
                     letter-spacing:0.1em;color:#8b6914;margin-bottom:4px;">Bronze Layer</div>
-        <div style="font-size:0.9rem;font-weight:600;color:{b_text};">bronze.{tname}_bronze</div>
+        <div style="font-size:0.9rem;font-weight:600;color:{b_text};">bronze.{safe_tname}_bronze</div>
         <div style="font-size:0.72rem;color:#4a5070;margin-top:3px;">Raw • All records</div>
       </div>
       <div style="color:#2a2f3e;font-size:1.2rem;flex:1;text-align:center;">── DQ filter ──→</div>
@@ -852,7 +873,7 @@ def page_database():
                   padding:1rem 1.4rem;text-align:center;min-width:160px;">
         <div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;
                     letter-spacing:0.1em;color:#1e4a8a;margin-bottom:4px;">Silver Layer</div>
-        <div style="font-size:0.9rem;font-weight:600;color:{s_text};">silver.{tname}_silver</div>
+        <div style="font-size:0.9rem;font-weight:600;color:{s_text};">silver.{safe_tname}_silver</div>
         <div style="font-size:0.72rem;color:#4a5070;margin-top:3px;">Clean • Validated</div>
       </div>
     </div>
@@ -864,9 +885,7 @@ def page_database():
             from database.db import run_custom_sql, SILVER_SCHEMA
             tname = st.session_state.table_name
             if tname:
-                needs_quotes = any(c in tname for c in '-./() \t')
-                silver_table_name = f'{tname}_silver'
-                full_table_name = f'{SILVER_SCHEMA}."{silver_table_name}"' if needs_quotes else f'{SILVER_SCHEMA}.{silver_table_name}'
+                full_table_name = qualified_table(SILVER_SCHEMA, tname, "_silver")
                 query = f"SELECT * FROM {full_table_name} LIMIT 100;"
                 with st.spinner("Fetching sorted data from database..."):
                     rows, err = run_custom_sql(query)
@@ -907,10 +926,11 @@ def page_logs():
         kind  = entry.get("kind", "info")
         color = {"success": "#4ade80", "error": "#f87171", "warning": "#fbbf24"}.get(kind, "#8891b0")
         icon  = {"success": "✓", "error": "✗", "warning": "⚠"}.get(kind, "·")
+        safe_entry_msg = html.escape(str(entry["msg"]))
         st.markdown(f"""
         <div class="dq-card" style="display:flex;align-items:center;gap:10px;padding:0.6rem 1rem;">
           <span style="color:{color};font-weight:700;min-width:16px;">{icon}</span>
-          <span style="font-size:0.8rem;color:#c5ccf0;flex:1;">{entry['msg']}</span>
+          <span style="font-size:0.8rem;color:#c5ccf0;flex:1;">{safe_entry_msg}</span>
           <span style="font-size:0.72rem;color:#4a5070;font-family:'DM Mono',monospace;">{entry['ts']}</span>
         </div>
         """, unsafe_allow_html=True)
